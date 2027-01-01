@@ -13,8 +13,8 @@ if echo "$PACKAGES" | grep -q "luci-app-openclash"; then
         "https://raw.githubusercontent.com/vernesong/OpenClash/package/dev/luci-app-openclash-0.48.027.apk" \
         && [ $(wc -c < /tmp/oc_dev.apk) -gt 1000000 ]; then
         rm -f /home/build/immortalwrt/packages/luci-app-openclash-*.apk
-        cp /tmp/oc_dev.apk /home/build/immortalwrt/packages/
-        echo "✅ OpenClash dev 0.48.027 apk 已就位"
+        cp /tmp/oc_dev.apk /home/build/immortalwrt/packages/luci-app-openclash-0.48.027.apk
+        echo "✅ OpenClash dev 0.48.027 apk 已就位: $(ls -lh /home/build/immortalwrt/packages/luci-app-openclash-0.48.027.apk | awk '{print $5}')"
     else
         echo "⚠️ OpenClash dev apk 下载失败，保留上游已下载的 release 版"
     fi
