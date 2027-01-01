@@ -1,0 +1,101 @@
+name: Build 25.12.3 x86-64 (Kevin 定制)
+
+# 固定参数的一次性定制构建，不需要填任何输入：
+#   luci 25.12.3 / 软件包空间 4G / 无 docker / 不预置 PPPoE / 管理地址 192.168.10.1
+#   默认主题 Carbon，同时集成 Argon、Aurora；集成 iStore 商店、RUN 安装器
+#   插件清单：shell/kevin-extra-packages.sh（构建时追加到 apk-custom-packages.sh）
+#   额外 apk：shell/kevin-extra-apks.sh（构建时插入 x86-64/build25.sh 的“# 构建镜像”之前）
+# 产出：Release 标签 Autobuild-x86-64-kevin 下的 *squashfs-combined-efi.img.gz
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Set executable permissions
+        run: chmod +x ${{ github.workspace }}/x86-64/build25.sh
+
+      - name: 写入管理地址 192.168.10.1
+        run: |
+          mkdir -p "${{ github.workspace }}/custom"
+          echo "192.168.10.1" > "${{ github.workspace }}/custom/custom_router_ip.txt"
+
+      - name: 放开未签名 apk 安装
+        run: |
+          cp -r files-25/. files/
+          echo "✅ 已集成: 允许安装未签名 apk"
+
+      - name: 追加定制插件清单与默认主题(Carbon)
+        run: |
+          cat shell/kevin-extra-packages.sh >> shell/apk-custom-packages.sh
+          mkdir -p files/etc/uci-defaults
+          {
+            echo '#!/bin/sh'
+            echo 'uci set luci.main.mediaurlbase=/luci-static/carbon'
+            echo 'uci commit luci'
+          } > files/etc/uci-defaults/99-theme.sh
+          chmod +x files/etc/uci-defaults/99-theme.sh
+          echo "---- 本次 CUSTOM_PACKAGES 追加内容 ----"
+          grep -c '^CUSTOM_PACKAGES' shell/apk-custom-packages.sh
+
+      - name: 给 build25.sh 插入额外 apk 下载步骤
+        run: |
+          python3 - <<'PY'
+          p = "x86-64/build25.sh"
+          s = open(p, encoding="utf-8").read()
+          marker = "# 构建镜像"
+          block = open("shell/kevin-extra-apks.sh", encoding="utf-8").read()
+          assert marker in s, "marker not found"
+          assert "KEVIN 定制" not in s, "already patched"
+          s = s.replace(marker, block + "\n" + marker, 1)
+          open(p, "w", encoding="utf-8").write(s)
+          print("patched x86-64/build25.sh")
+          PY
+
+      - name: Build ImmortalWrt x86-64 25.12.3 (ROOTFS 4096 / no docker / no pppoe)
+        run: |
+          docker run --rm -i \
+            --user root \
+            -v "${{ github.workspace }}/bin:/home/build/immortalwrt/bin" \
+            -v "${{ github.workspace }}/files:/home/build/immortalwrt/files" \
+            -v "${{ github.workspace }}/custom:/home/build/immortalwrt/files/etc/config" \
+            -v "${{ github.workspace }}/x86-64/imm25.config:/home/build/immortalwrt/.config" \
+            -v "${{ github.workspace }}/shell:/home/build/immortalwrt/shell" \
+            -v "${{ github.workspace }}/x86-64/build25.sh:/home/build/immortalwrt/build.sh" \
+            -e PROFILE=4096 \
+            -e INCLUDE_DOCKER=no \
+            -e ENABLE_PPPOE=no \
+            -e PPPOE_ACCOUNT= \
+            -e PPPOE_PASSWORD= \
+          immortalwrt/imagebuilder:x86-64-openwrt-25.12.3 /bin/bash /home/build/immortalwrt/build.sh
+
+      - name: Create info
+        run: |
+          cat > router-info.md <<'EOF'
+          ## 定制固件：ImmortalWrt 25.12.3 x86-64
+
+          - 后台地址: http://192.168.10.1  (首次刷入为 root / 无密码；恢复旧机备份后密码同旧机)
+          - 软件包空间: 4G，未集成 docker，未预置 PPPoE
+          - 默认主题: Carbon；已同时集成 Argon、Aurora
+          - 已集成: iStore、RUN 安装器、OpenClash(Developer 0.48.027 + alpha 内核 linux-amd64-v2)、EasyQoS(eqos)、Lucky、Bandix、任务计划、分区扩容、DDNS-GO、应用过滤、Tailscale、解锁网易云、DiskMan、FileManager、RAMFree、UPnP、TTYD、WOL、rtp2httpd、advancedplus、EasyTier、Watchdog、Argon/Aurora 主题
+          - 未集成(25.12 无 apk): gecoosac、VUM 卸载(uninstall)、nft-qos(已由 eqos 替代)、mihomo 包
+          - 使用方式: 下载 img.gz 解压后写入软路由系统盘
+          EOF
+
+      - name: Upload ImmortalWrt as release assets
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: Autobuild-x86-64-kevin
+          body_path: ${{ github.workspace }}/router-info.md
+          files: |
+            ${{ github.workspace }}/bin/targets/x86/64/*squashfs-combined-efi.img.gz
+          token: ${{ secrets.GITHUB_TOKEN }}
